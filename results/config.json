@@ -1,0 +1,20 @@
+{
+  "mode": "per_crag",
+  "method": "advi",
+  "n_iter": 2000000,
+  "draws": 3000,
+  "tune": 2000,
+  "chains": 4,
+  "cores": 4,
+  "batch_size": 4096,
+  "lr": 0.003,
+  "neg_ratio": 5.0,
+  "seed": 42,
+  "eval_every": 50000,
+  "hierarchy": "sector",
+  "per_climber_try": true,
+  "n_dims": 1,
+  "boulders": "/home/marco/Documents/vl-scraper/data/boulders.jsonl",
+  "ascents": "/home/marco/Documents/vl-scraper/data/ascents.jsonl",
+  "keep_all_checkpoints": false
+}
