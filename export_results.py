@@ -163,7 +163,13 @@ def export_results(
         for e in entries:
             elo = e["elo"]
             es = e["elo_std"]
-            res = elo - grade_median[e["grade_num"]]
+            # Residual vs community V-grade (converted into latent d-space via a_v * V + b_v),
+            # falling back to the Font linear expectation for sub-V0 grades (< 4A).
+            if e["v_grade"] is not None:
+                target_elo = a_v * e["v_grade"] + b_v
+            else:
+                target_elo = a_gn * e["grade_num"] + b_gn
+            res = elo - target_elo
             z_score = res / es if es > 0 else 0.0
             payload.append({
                 "n": e["name"],
