@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Best config: sector-level hierarchical d + per-climber Goldilocks,
-# higher neg ratio, long ADVI. Hits R²_diff ≈ 0.85 (grade vs learned d).
+# Best 1D config: sector-level hierarchical d + per-climber Goldilocks,
+# neg_ratio=5, long ADVI. Matches website/notebook 1D schema.
 uv run python train_bayesian.py \
   --method advi \
   --n-iter 2000000 \
@@ -14,4 +14,5 @@ uv run python train_bayesian.py \
   --seed 42 \
   --hierarchy sector \
   --per-climber-try \
-  --n-dims 3
+  --n-dims 1 \
+  "$@"

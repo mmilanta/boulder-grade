@@ -162,7 +162,9 @@ def build_model(
         if n_dims == 1:
             try_distance = (diff - mu_try_i) ** 2
             log_p_send_g_try = -pt.softplus(-diff)
+            log_p_fail_g_try = -pt.softplus(diff)
             log_p_flash_g_send = -pt.softplus(-(diff - beta))
+            log_p_noflash_g_send = -pt.softplus(diff - beta)
         else:
             if per_climber_try:
                 try_centered = diff - mu_try_i[:, None]
@@ -172,16 +174,23 @@ def build_model(
             log_p_send_g_try = pt.sum(-pt.softplus(-diff), axis=1)
             log_p_flash_g_send = pt.sum(-pt.softplus(-(diff - beta)), axis=1)
 
+            # Numerically stable log(1 - exp(x)) for x < 0 (log1mexp).
+            def _log1mexp(log_p):
+                lp = pt.minimum(log_p, -1e-12)
+                return pt.where(
+                    lp < -0.6931471805599453,
+                    pt.log1p(-pt.exp(lp)),
+                    pt.log(-pt.expm1(lp)),
+                )
+
+            log_p_fail_g_try = _log1mexp(log_p_send_g_try)
+            log_p_noflash_g_send = _log1mexp(log_p_flash_g_send)
+
         logit_try = alpha_i + pi_j - gamma_i * try_distance
 
         # log_sigmoid(x) = -softplus(-x), numerically stable in both tails.
         log_p_try = -pt.softplus(-logit_try)
         log_p_not_try = -pt.softplus(logit_try)
-
-        p_send_g_try = pt.clip(pt.exp(log_p_send_g_try), 0.0, 1.0 - 1e-9)
-        p_flash_g_send = pt.clip(pt.exp(log_p_flash_g_send), 0.0, 1.0 - 1e-9)
-        log_p_fail_g_try = pt.log1p(-p_send_g_try)
-        log_p_noflash_g_send = pt.log1p(-p_flash_g_send)
 
         # Per-class log-likelihoods. Class 0 (negative) is ambiguous: the climber
         # either didn't try, or tried and failed — sum those two paths via

@@ -1,5 +1,9 @@
 import argparse
+import gc
 import json
+import math
+import os
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -59,6 +63,9 @@ if __name__ == "__main__":
     parser.add_argument("--n-dims", type=int, default=1,
                         help="Number of latent ability/difficulty dimensions")
     parser.add_argument("--boulders", default="data/boulders.jsonl")
+    parser.add_argument("--ascents", default="data/ascents.jsonl")
+    parser.add_argument("--keep-all-checkpoints", action="store_true",
+                        help="Keep every intermediate .nc checkpoint (otherwise only best + latest)")
     args = parser.parse_args()
     if args.n_dims < 1:
         raise ValueError("--n-dims must be >= 1")
@@ -74,6 +81,8 @@ if __name__ == "__main__":
 
     dataset_path = str(run_dir / "dataset.pt")
     build_dataset(
+        ascents_path=args.ascents,
+        boulders_path=args.boulders,
         mode=args.mode,
         output_path=dataset_path,
         negative_sample_ratio=args.neg_ratio,
@@ -111,6 +120,13 @@ if __name__ == "__main__":
     checkpoints_dir = run_dir / "checkpoints"
     checkpoints_dir.mkdir(exist_ok=True)
     val_log_path = run_dir / "validation_log.jsonl"
+    best_state = {"r2": float("-inf")}
+    t_fit_start = time.monotonic()
+
+    def _save_nc_atomic(tmp_idata, target_path: Path) -> None:
+        tmp_path = target_path.with_suffix(".nc.tmp")
+        tmp_idata.to_netcdf(str(tmp_path))
+        tmp_path.replace(target_path)
 
     def _log_r2(approx, losses, i):  # pymc callback signature: (approx, losses, i)
         del losses
@@ -119,17 +135,48 @@ if __name__ == "__main__":
         try:
             tmp_idata = approx.sample(draws=args.draws)
             r2 = compute_bayesian_grade_r2(tmp_idata, args.boulders, data["boulder_to_idx"])
+            r2_val = r2["r2_diff_only"]
+            is_best = math.isfinite(r2_val) and r2_val > best_state["r2"]
+            if is_best:
+                best_state["r2"] = r2_val
 
-            ckpt_path = checkpoints_dir / f"posterior_iter{i:07d}.nc"
-            tmp_idata.to_netcdf(str(ckpt_path))
+            if args.keep_all_checkpoints:
+                ckpt_path = checkpoints_dir / f"posterior_iter{i:07d}.nc"
+                _save_nc_atomic(tmp_idata, ckpt_path)
+                ckpt_name = ckpt_path.name
+            else:
+                latest_path = checkpoints_dir / "posterior_latest.nc"
+                _save_nc_atomic(tmp_idata, latest_path)
+                ckpt_name = latest_path.name
+                if is_best:
+                    best_path = checkpoints_dir / "posterior_best.nc"
+                    best_tmp = checkpoints_dir / "posterior_best.nc.tmp"
+                    if best_tmp.exists():
+                        best_tmp.unlink()
+                    os.link(latest_path, best_tmp)
+                    best_tmp.replace(best_path)
+                    ckpt_name = best_path.name
+            del tmp_idata
+            gc.collect()
 
+            elapsed_s = round(time.monotonic() - t_fit_start, 1)
             with open(val_log_path, "a") as f:
-                f.write(json.dumps({"iter": i, **r2, "checkpoint": ckpt_path.name}) + "\n")
+                f.write(json.dumps({
+                    "iter": i,
+                    **r2,
+                    "is_best": is_best,
+                    "elapsed_s": elapsed_s,
+                    "checkpoint": ckpt_name,
+                }) + "\n")
 
-            print(f"  [iter {i:>7d}] R²_diff={r2['r2_diff_only']:.4f}  "
-                  f"R²_diff+pop={r2['r2_full']:.4f}  n={r2['n']}  → {ckpt_path.name}")
+            best_tag = " [BEST]" if is_best else ""
+            print(
+                f"  [iter {i:>7d} | {elapsed_s:>7.1f}s] R²_diff={r2['r2_diff_only']:.4f}  "
+                f"R²_diff+pop={r2['r2_full']:.4f}  n={r2['n']}  → {ckpt_name}{best_tag}",
+                flush=True,
+            )
         except Exception as e:
-            print(f"  [iter {i:>7d}] R² eval failed: {e}")
+            print(f"  [iter {i:>7d}] R² eval failed: {e}", flush=True)
 
     with model:
         if args.method == "nuts":
